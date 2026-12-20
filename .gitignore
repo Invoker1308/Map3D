@@ -1,0 +1,27 @@
+# Qt Creator / qmake build output
+build/
+build-*/
+app/build/
+*.pro.user
+*.pro.user.*
+.qmake.stash
+Makefile*
+moc_*.cpp
+qrc_*.cpp
+ui_*.h
+
+# Compiled binaries
+*.obj
+*.o
+*.exe
+*.dll
+*.pdb
+*.ilk
+*.lib
+*.exp
+
+# Editors / OS
+.vs/
+.vscode/
+Thumbs.db
+.DS_Store

@@ -1,0 +1,677 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Map3D Demo – Bản đồ 3D</title>
+<style>
+  :root { --bg: rgba(18,22,28,.88); --fg: #e8ecf1; --muted: #9aa5b1; --acc: #4da3ff; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #b9d6ef; font-family: system-ui, "Segoe UI", sans-serif; }
+  #app { position: fixed; inset: 0; }
+  .panel { position: fixed; background: var(--bg); color: var(--fg); border-radius: 10px; padding: 12px 14px; font-size: 13px; box-shadow: 0 4px 18px rgba(0,0,0,.3); }
+  #ctrl { top: 12px; left: 12px; width: 270px; max-height: calc(100vh - 48px); overflow: auto; }
+  #ctrl h1 { font-size: 15px; margin: 0 0 10px; }
+  #ctrl label { display: block; color: var(--muted); margin: 8px 0 3px; }
+  #ctrl select, #ctrl input[type=number], #ctrl button { width: 100%; box-sizing: border-box; padding: 6px; border-radius: 6px; border: 1px solid #3a4450; background: #222a33; color: var(--fg); font-size: 13px; }
+  #ctrl .row { display: flex; gap: 6px; }
+  #ctrl .row > * { flex: 1; }
+  #ctrl button { background: var(--acc); border: none; color: #fff; font-weight: 600; cursor: pointer; margin-top: 10px; }
+  #ctrl button:disabled { opacity: .5; cursor: wait; }
+  #ctrl input[type=range] { width: 100%; }
+  #ctrl .chk { display: flex; align-items: center; gap: 6px; color: var(--fg); margin-top: 7px; }
+  #stats { top: 12px; right: 12px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; line-height: 1.55; min-width: 200px; }
+  #stats b { color: var(--acc); }
+  #status { bottom: 40px; left: 50%; transform: translateX(-50%); display: none; }
+  #legend { bottom: 12px; right: 12px; bottom: 26px; font-size: 12px; line-height: 1.7; }
+  #legend i { display: inline-block; width: 14px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: middle; border: 1px solid rgba(0,0,0,.25); }
+  #legend .help { color: var(--muted); margin-top: 6px; }
+  #attr { position: fixed; bottom: 4px; right: 8px; font-size: 10px; color: #fff; text-shadow: 0 0 3px #000; }
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="app"></div>
+
+<div id="ctrl" class="panel">
+  <h1>🗺️ Map3D Demo</h1>
+  <label>Khu vực</label>
+  <select id="preset">
+    <option value="16.065,108.222">Đà Nẵng – Trung tâm & sông Hàn</option>
+    <option value="16.115,108.262">Đà Nẵng – Bán đảo Sơn Trà</option>
+    <option value="21.030,105.850">Hà Nội – Hồ Hoàn Kiếm</option>
+    <option value="10.776,106.700">TP.HCM – Quận 1</option>
+    <option value="11.940,108.445">Lâm Đồng – Đà Lạt</option>
+    <option value="22.335,103.842">Lào Cai – Sa Pa</option>
+    <option value="custom">Tùy chỉnh tọa độ…</option>
+  </select>
+  <div class="row">
+    <div><label>Vĩ độ</label><input id="lat" type="number" step="0.001" value="16.065"></div>
+    <div><label>Kinh độ</label><input id="lon" type="number" step="0.001" value="108.222"></div>
+  </div>
+  <label>Bán kính quanh điểm (km)</label>
+  <input id="radius" type="number" min="0.5" max="8" step="0.5" value="2.5">
+  <label>Kiểu hiển thị</label>
+  <select id="mode">
+    <option value="map">Bản đồ 3D (đường, nhà, sông…)</option>
+    <option value="satroad">Ảnh vệ tinh + đường</option>
+    <option value="sat">Ảnh vệ tinh</option>
+  </select>
+  <label>Nguồn ảnh vệ tinh</label>
+  <select id="imagery">
+    <option value="google">Google Satellite (cần API key)</option>
+    <option value="esri" selected>Esri World Imagery (nét)</option>
+    <option value="s2">Sentinel-2 cloudless (10 m)</option>
+  </select>
+  <div id="gkeyBox">
+    <label>Google Maps API key (Map Tiles API)</label>
+    <input id="gkey" type="password" placeholder="AIza…" style="width:100%;box-sizing:border-box;padding:6px;border-radius:6px;border:1px solid #3a4450;background:#222a33;color:#e8ecf1">
+  </div>
+  <button id="load">Dựng mô hình</button>
+  <label>Phóng đại độ cao: <span id="exv">1.5</span>×</label>
+  <input id="exag" type="range" min="1" max="4" step="0.1" value="1.5">
+  <div class="chk"><input id="bshow" type="checkbox" checked><span>Hiện nhà 3D</span></div>
+  <div class="chk"><input id="bbox" type="checkbox" checked><span>Nhà dạng hộp chữ nhật</span></div>
+  <div class="chk"><input id="bsrc" type="checkbox"><span>Tô màu theo nguồn chiều cao</span></div>
+  <div id="srcLegend" style="display:none;font-size:12px;color:var(--muted);margin:4px 0 0 22px">
+    <span style="color:#4caf50">■</span> Chiều cao thật (OSM) &nbsp; <span style="color:#ff9800">■</span> Ước lượng
+  </div>
+  <div class="chk"><input id="wire" type="checkbox"><span>Wireframe (xem LOD)</span></div>
+  <div class="chk"><input id="lodcolor" type="checkbox"><span>Tô màu theo mức LOD</span></div>
+</div>
+
+<div id="stats" class="panel">—</div>
+<div id="status" class="panel"></div>
+<div id="legend" class="panel">
+  <div><i style="background:#f9b97f"></i>Quốc lộ / trục chính</div>
+  <div><i style="background:#fbeea0"></i>Đường cấp 2</div>
+  <div><i style="background:#ffffff"></i>Đường nội thị</div>
+  <div><i style="background:#9ccbea"></i>Sông, hồ, biển</div>
+  <div><i style="background:#c4e3ac"></i>Công viên, cây xanh</div>
+  <div><i style="background:#eedac0"></i>Nhà</div>
+  <div class="help">Chuột trái: kéo · Chuột phải: xoay · Cuộn: zoom</div>
+</div>
+<div id="attr">Bản đồ: © OpenStreetMap contributors, OpenMapTiles, OpenFreeMap · Độ cao: AWS Terrain Tiles · Ảnh: © Esri, Maxar / Sentinel-2 cloudless by EOX</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { MapControls } from 'three/addons/controls/MapControls.js';
+import { VectorTile } from 'https://cdn.jsdelivr.net/npm/@mapbox/vector-tile@2/+esm';
+import Pbf from 'https://cdn.jsdelivr.net/npm/pbf@4/+esm';
+
+// =============================================================== config
+const Z = 14;                     // zoom chung cho tile độ cao + vector tile (~2.4 km/tile)
+const TILE_PX = 256;
+const TEX = 4096;                 // texture phủ địa hình
+const LOD_RES = [64, 32, 16, 8];
+const LOD_COLORS = [0xff5555, 0xffcc33, 0x55dd55, 0x5599ff];
+const SKIRT = 40;
+const EARTH_C = 40075016.686;
+const VT_TILEJSON = 'https://tiles.openfreemap.org/planet';
+
+const G = { key: '', session: null, copyright: '' };   // Google Map Tiles API session
+const IMAGERY = {
+  google: { url: (z, x, y) => `https://tile.googleapis.com/v1/2dtiles/${z}/${x}/${y}?session=${G.session}&key=${G.key}`, extraZoom: 3, maxZoom: 20 },
+  esri:   { url: (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`, extraZoom: 3, maxZoom: 19 },
+  s2:     { url: (z, x, y) => `https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2021_3857/default/GoogleMapsCompatible/${z}/${y}/${x}.jpg`, extraZoom: 1, maxZoom: 15 },
+};
+const HI_SIZE = 1024;      // texture nét cho 1 chunk gần camera
+const HI_MAX = 40;         // số chunk nét tối đa giữ trong VRAM (~170 MB)
+const HI_PARALLEL = 3;     // số chunk tải song song
+
+// ---- style bản đồ
+const C_BASE = '#efeae0', C_WATER = '#9ccbea', C_BLD2D = '#ddd4c6';
+// [bề rộng (m), màu lõi, màu viền, thứ tự vẽ, nét đứt]
+const ROAD = {
+  motorway: [20, '#f7a76c', '#c47139', 10], trunk: [18, '#f9b97f', '#c4844a', 9], primary: [15, '#fcd68a', '#c29d4e', 8],
+  secondary: [12, '#fbeea0', '#b3a65a', 7], tertiary: [10, '#ffffff', '#b0a696', 6],
+  motorway_link: [10, '#f7a76c', '#c47139', 10], trunk_link: [9, '#f9b97f', '#c4844a', 9], primary_link: [8, '#fcd68a', '#c29d4e', 8],
+  secondary_link: [7, '#fbeea0', '#b3a65a', 7], tertiary_link: [6, '#ffffff', '#b0a696', 6],
+  residential: [7, '#ffffff', '#bbb1a1', 5], service: [4.5, '#ffffff', '#c6bdae', 4], pedestrian: [5, '#f1edf6', '#c2bacb', 4],
+  track: [3, '#c9ae7c', null, 2, true], path: [1.8, '#e59a85', null, 1, true], footway: [1.8, '#e59a85', null, 1, true],
+  cycleway: [1.8, '#7f9fe0', null, 1, true], steps: [2, '#e59a85', null, 1, true],
+};
+const WATERWAY = { river: 25, canal: 12, stream: 4, drain: 2, ditch: 2 };
+const LANDCOVER = { wood: ['#b3d69a', 3], forest: ['#b3d69a', 3], grass: ['#c4e3ac', 3], farmland: ['#edefcb', 1], sand: ['#f5e8bb', 2], beach: ['#f5e8bb', 2], wetland: ['#cfe4d8', 2], rock: ['#e0dcd4', 1] };
+const LANDUSE = {
+  residential: ['#e9e3d8', 0], commercial: ['#f1dfda', 0], retail: ['#f1dfda', 0], industrial: ['#e5dce8', 0], railway: ['#e5dce8', 0],
+  garages: ['#e5dce8', 0], quarry: ['#e0dcd4', 0], military: ['#e6decb', 0], school: ['#f3ead0', 1], university: ['#f3ead0', 1],
+  college: ['#f3ead0', 1], kindergarten: ['#f3ead0', 1], hospital: ['#f6e0e0', 1], cemetery: ['#d1e2cb', 2],
+  stadium: ['#b6dfbd', 3], pitch: ['#b6dfbd', 3], playground: ['#c4e3ac', 3], theme_park: ['#c4e3ac', 3], zoo: ['#c4e3ac', 3],
+};
+
+// =============================================================== renderer
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+document.getElementById('app').appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const SKY = new THREE.Color(0xb9d6ef);
+scene.background = SKY;
+scene.fog = new THREE.Fog(SKY, 10000, 60000);
+
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 2, 120000);
+const controls = new MapControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.maxPolarAngle = Math.PI * 0.47;
+controls.screenSpacePanning = false;
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x556070, 1.7));
+const sun = new THREE.DirectionalLight(0xfff4e0, 2.0);
+sun.position.set(-0.5, 1, 0.35).multiplyScalar(10000);
+scene.add(sun);
+
+const terrainGroup = new THREE.Group();
+const buildingGroup = new THREE.Group();
+scene.add(terrainGroup, buildingGroup);
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// =============================================================== utils
+const lon2x = (lon, z) => (lon + 180) / 360 * 2 ** z;
+const lat2y = (lat, z) => { const r = lat * Math.PI / 180; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * 2 ** z; };
+const tick0 = () => new Promise(r => setTimeout(r, 0));
+
+function loadImg(url) {
+  return new Promise(res => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => res(img);
+    img.onerror = () => res(null);
+    img.src = url;
+  });
+}
+function hash(n) { n = (n ^ 61) ^ (n >>> 16); n = n + (n << 3); n = n ^ (n >>> 4); n = Math.imul(n, 0x27d4eb2d); return ((n ^ (n >>> 15)) >>> 0) / 4294967296; }
+
+const $ = id => document.getElementById(id);
+function status(msg) { $('status').style.display = msg ? 'block' : 'none'; $('status').textContent = msg || ''; }
+$('preset').addEventListener('change', e => {
+  if (e.target.value === 'custom') return;
+  const [la, lo] = e.target.value.split(',');
+  $('lat').value = la; $('lon').value = lo;
+});
+
+// =============================================================== region + terrain
+let R = null, marker = null;
+
+function sampleH(u, v) {
+  const S = R.S, H = R.heights;
+  const fx = Math.min(Math.max(u * (S - 1), 0), S - 1), fy = Math.min(Math.max(v * (S - 1), 0), S - 1);
+  const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(x0 + 1, S - 1), y1 = Math.min(y0 + 1, S - 1);
+  const ax = fx - x0, ay = fy - y0;
+  return (H[y0 * S + x0] * (1 - ax) + H[y0 * S + x1] * ax) * (1 - ay) + (H[y1 * S + x0] * (1 - ax) + H[y1 * S + x1] * ax) * ay;
+}
+
+async function buildRegion() {
+  const lat = parseFloat($('lat').value), lon = parseFloat($('lon').value);
+  const radius = Math.min(Math.max(parseFloat($('radius').value) || 2.5, 0.5), 8) * 1000;
+  if (!isFinite(lat) || !isFinite(lon)) return alert('Tọa độ không hợp lệ');
+  $('load').disabled = true;
+  clearGroup(terrainGroup); clearGroup(buildingGroup);
+  if (marker) { scene.remove(marker); marker = null; }
+
+  // chọn khối tile N×N phủ trọn hình tròn bán kính `radius` quanh điểm
+  const tileW = EARTH_C / 2 ** Z * Math.cos(lat * Math.PI / 180);    // cạnh 1 tile (m)
+  const cx = lon2x(lon, Z), cy = lat2y(lat, Z), rt = radius / tileW;
+  const tx0 = Math.floor(cx - rt), ty0 = Math.floor(cy - rt);
+  const N = Math.max(Math.ceil(cx + rt) - tx0, Math.ceil(cy + rt) - ty0);
+  const W = N * tileW;                                                // cạnh vùng (m)
+  const S = N * TILE_PX;
+  R = { N, tx0, ty0, W, S, lat, lon, radius, imagery: {}, osm: null,
+        center: { u: (cx - tx0) / N, v: (cy - ty0) / N } };
+
+  // ---- 1. Độ cao (Terrarium: h = R*256 + G + B/256 - 32768)
+  status('Đang tải dữ liệu độ cao…');
+  const dem = new OffscreenCanvas(S, S), dctx = dem.getContext('2d', { willReadFrequently: true });
+  await Promise.all([...Array(N * N)].map((_, k) => {
+    const i = k % N, j = (k / N) | 0;
+    return loadImg(`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${Z}/${tx0 + i}/${ty0 + j}.png`)
+      .then(img => img && dctx.drawImage(img, i * TILE_PX, j * TILE_PX));
+  }));
+  const px = dctx.getImageData(0, 0, S, S).data;
+  const heights = new Float32Array(S * S);
+  let hMin = Infinity, hMax = -Infinity;
+  for (let k = 0; k < S * S; k++) {
+    let h = px[k * 4 + 3] ? px[k * 4] * 256 + px[k * 4 + 1] + px[k * 4 + 2] / 256 - 32768 : 0;
+    if (h < 0) h = 0;
+    heights[k] = h; hMin = Math.min(hMin, h); hMax = Math.max(hMax, h);
+  }
+  Object.assign(R, { heights, hMin, hMax });
+
+  // ---- 2. Texture dùng chung (vẽ lại khi đổi kiểu hiển thị)
+  R.canvas = document.createElement('canvas');
+  R.canvas.width = R.canvas.height = TEX;
+  R.tex = new THREE.CanvasTexture(R.canvas);
+  R.tex.colorSpace = THREE.SRGBColorSpace;
+  R.tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+
+  // ---- 3. Lưới địa hình: chunk + LOD
+  status('Đang dựng lưới địa hình…'); await tick0();
+  const C = Math.max(4, 2 * N), chunkSize = W / C;
+  R.materials = { tex: new THREE.MeshLambertMaterial({ map: R.tex }), lod: LOD_COLORS.map(c => new THREE.MeshLambertMaterial({ color: c })) };
+  R.lods = []; R.chunkSize = chunkSize; R.C = C; R.texVersion = 0; R.inflight = 0;
+  for (let cy = 0; cy < C; cy++) for (let cx = 0; cx < C; cx++) {
+    const lod = new THREE.LOD();
+    lod.userData = { u0: cx / C, v0: cy / C, du: 1 / C, hiMat: null, loading: false };
+    LOD_RES.forEach((res, level) => {
+      const mesh = new THREE.Mesh(buildChunkGeometry(cx, cy, C, res), R.materials.tex);
+      mesh.userData.level = level;
+      lod.addLevel(mesh, level === 0 ? 0 : chunkSize * 3 * 2 ** (level - 1));
+    });
+    terrainGroup.add(lod); R.lods.push(lod);
+  }
+  applyExag(); applyMaterials();
+
+  // điểm tâm: cột đánh dấu màu đỏ
+  const mx = (R.center.u - 0.5) * W, mz = (R.center.v - 0.5) * W, my = sampleH(R.center.u, R.center.v) * exag();
+  const pole = Math.max(radius * 0.03, 40);
+  marker = new THREE.Group();
+  const mMat = new THREE.MeshLambertMaterial({ color: 0xe53935, emissive: 0x551010 });
+  const stick = new THREE.Mesh(new THREE.CylinderGeometry(pole * 0.04, pole * 0.04, pole, 12), mMat);
+  stick.position.y = pole / 2;
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(pole * 0.15, 20, 14), mMat);
+  ball.position.y = pole;
+  marker.add(stick, ball);
+  marker.position.set(mx, my, mz);
+  scene.add(marker);
+
+  controls.target.set(mx, my, mz);
+  camera.position.set(mx - radius * 0.3, my + radius * 1.5 + hMax * exag(), mz + radius * 1.9);
+  scene.fog.near = W * 1.5; scene.fog.far = W * 5;
+  controls.maxDistance = W * 2.5;
+  controls.update();
+
+  // ---- 4. Dữ liệu bản đồ OSM (vector tile)
+  await loadOSM();
+  await updateTexture();
+  buildBuildingMesh();
+  status('');
+  $('load').disabled = false;
+}
+
+function buildChunkGeometry(cx, cy, C, r) {
+  const W = R.W, du = 1 / C, u0 = cx * du, v0 = cy * du, e = 1 / R.S;
+  const pos = [], nor = [], uv = [], idx = [], n = new THREE.Vector3();
+  for (let j = 0; j <= r; j++) for (let i = 0; i <= r; i++) {
+    const u = u0 + du * i / r, v = v0 + du * j / r;
+    pos.push((u - 0.5) * W, sampleH(u, v), (v - 0.5) * W);
+    // pháp tuyến từ gradient heightmap → không lộ đường nối giữa chunk
+    const dhdx = (sampleH(u + e, v) - sampleH(u - e, v)) / (2 * e * W);
+    const dhdz = (sampleH(u, v + e) - sampleH(u, v - e)) / (2 * e * W);
+    n.set(-dhdx, 1, -dhdz).normalize(); nor.push(n.x, n.y, n.z);
+    uv.push(u, 1 - v);
+  }
+  const row = r + 1;
+  for (let j = 0; j < r; j++) for (let i = 0; i < r; i++) { const a = j * row + i, b = a + 1, c = a + row, d = c + 1; idx.push(a, c, b, c, d, b); }
+  // skirt 4 cạnh che khe nứt giữa các LOD
+  const edges = [[], [], [], []];
+  for (let t = 0; t <= r; t++) { edges[0].push(t); edges[1].push(r * row + t); edges[2].push(t * row); edges[3].push(t * row + r); }
+  for (const edge of edges) {
+    const low = edge.map(id => {
+      pos.push(pos[id * 3], pos[id * 3 + 1] - SKIRT, pos[id * 3 + 2]);
+      nor.push(nor[id * 3], nor[id * 3 + 1], nor[id * 3 + 2]);
+      uv.push(uv[id * 2], uv[id * 2 + 1]);
+      return pos.length / 3 - 1;
+    });
+    for (let t = 0; t < r; t++) { const a = edge[t], b = edge[t + 1], c = low[t], d = low[t + 1]; idx.push(a, c, b, c, d, b, a, b, c, c, b, d); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeBoundingSphere();
+  return g;
+}
+
+function clearGroup(group) {
+  group.traverse(o => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.material) [].concat(o.material).forEach(m => { m.map?.dispose(); m.dispose(); });
+    if (o.userData?.hiMat) { o.userData.hiMat.map?.dispose(); o.userData.hiMat.dispose(); }
+  });
+  group.clear();
+}
+
+// =============================================================== OSM vector tiles (OpenMapTiles schema)
+let vtTemplate = null;
+
+async function loadOSM() {
+  try {
+    if (!vtTemplate) vtTemplate = (await (await fetch(VT_TILEJSON)).json()).tiles[0];
+  } catch (e) { console.warn(e); status('Không kết nối được máy chủ bản đồ OpenFreeMap'); return; }
+  const { N, tx0, ty0 } = R;
+  const osm = { buildings: [], roads: [], rails: [], waterways: [], areas: [] };
+  let done = 0;
+  status(`Đang tải dữ liệu bản đồ OSM… 0/${N * N} tile`);
+  await Promise.all([...Array(N * N)].map(async (_, k) => {
+    const i = k % N, j = (k / N) | 0;
+    try {
+      const r = await fetch(vtTemplate.replace('{z}', Z).replace('{x}', tx0 + i).replace('{y}', ty0 + j));
+      if (r.ok) parseTile(new VectorTile(new Pbf(new Uint8Array(await r.arrayBuffer()))), i, j, osm);
+    } catch (e) { console.warn(e); }
+    status(`Đang tải dữ liệu bản đồ OSM… ${++done}/${N * N} tile`);
+  }));
+  const rk = r => r.s[3] + (r.bridge ? 100 : 0) - (r.tunnel ? 100 : 0);
+  osm.areas.sort((a, b) => a.s[1] - b.s[1]);
+  osm.roads.sort((a, b) => rk(a) - rk(b));
+  osm.roads.forEach(r => r.key = rk(r));
+  R.osm = osm;
+}
+
+function roadKey(p) {
+  let c = p.class;
+  if (c === 'minor') c = 'residential';
+  else if (c === 'busway') c = 'service';
+  else if (c === 'path') c = ROAD[p.subclass] ? p.subclass : 'path';
+  if (p.ramp == 1 && ROAD[c + '_link']) c += '_link';
+  return ROAD[c] ? c : null;
+}
+
+const ringArea = r => { let a = 0; for (let i = 0, n = r.length; i < n; i++) { const p = r[i], q = r[(i + 1) % n]; a += p.x * q.y - q.x * p.y; } return a / 2; };
+
+// cắt đa giác vào khung tile [0,E] (Sutherland–Hodgman) để nhà nằm vắt 2 tile không bị dựng trùng
+function clipRect(ring, E) {
+  let out = ring.slice();
+  if (out.length > 1 && out[0].x === out[out.length - 1].x && out[0].y === out[out.length - 1].y) out.pop();
+  const planes = [['x', 0, 1], ['x', E, -1], ['y', 0, 1], ['y', E, -1]];
+  for (const [ax, c, sgn] of planes) {
+    const inp = out; out = [];
+    if (!inp.length) break;
+    const inside = p => (p[ax] - c) * sgn >= 0;
+    const cut = (a, b) => { const t = (c - a[ax]) / (b[ax] - a[ax]); return { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) }; };
+    for (let i = 0; i < inp.length; i++) {
+      const cur = inp[i], prev = inp[(i + inp.length - 1) % inp.length];
+      if (inside(cur)) { if (!inside(prev)) out.push(cut(prev, cur)); out.push(cur); }
+      else if (inside(prev)) out.push(cut(prev, cur));
+    }
+  }
+  return out;
+}
+
+function parseTile(vt, ti, tj, osm) {
+  const N = R.N;
+  const each = (name, fn) => {
+    const L = vt.layers[name]; if (!L) return;
+    const E = L.extent, cv = p => ({ u: (ti + p.x / E) / N, v: (tj + p.y / E) / N });
+    for (let n = 0; n < L.length; n++) { const f = L.feature(n); fn(f, f.properties, f.loadGeometry(), cv, E); }
+  };
+  const area = (s) => (f, p, g, cv) => f.type === 3 && s && osm.areas.push({ s, rings: g.map(r => r.map(cv)) });
+
+  each('landuse', (f, p, g, cv) => area(LANDUSE[p.class])(f, p, g, cv));
+  each('park', (f, p, g, cv) => area(['#d3ebc0', 2])(f, p, g, cv));
+  each('landcover', (f, p, g, cv) => area(LANDCOVER[p.class] || LANDCOVER[p.subclass])(f, p, g, cv));
+  each('water', (f, p, g, cv) => p.brunnel !== 'tunnel' && area([C_WATER, 4])(f, p, g, cv));
+  each('waterway', (f, p, g, cv) => {
+    if (f.type !== 2 || !WATERWAY[p.class] || p.brunnel === 'tunnel') return;
+    for (const line of g) osm.waterways.push({ w: WATERWAY[p.class], pts: line.map(cv) });
+  });
+  each('transportation', (f, p, g, cv) => {
+    if (f.type !== 2) return;
+    const bridge = p.brunnel === 'bridge', tunnel = p.brunnel === 'tunnel';
+    if (p.class === 'rail' || p.class === 'transit') { for (const line of g) osm.rails.push({ pts: line.map(cv), tunnel }); return; }
+    const k = roadKey(p); if (!k) return;
+    for (const line of g) osm.roads.push({ s: ROAD[k], pts: line.map(cv), bridge, tunnel });
+  });
+  each('building', (f, p, g, cv, E) => {
+    if (f.type !== 3 || p.hide_3d) return;
+    const id = f.id ?? Math.round(g[0][0].x * 7 + g[0][0].y * 13 + ti * 100003 + tj * 7919);
+    for (const ring of g) {
+      if (g.length > 1 && ringArea(ring) <= 0) continue;   // bỏ lỗ trong (inner ring)
+      const c = clipRect(ring, E);
+      if (c.length >= 3) osm.buildings.push({ id, h: p.render_height, minH: p.render_min_height || 0, pts: c.map(cv) });
+    }
+  });
+}
+
+// =============================================================== texture
+async function ensureImagery(src) {
+  if (R.imagery[src]) return R.imagery[src];
+  const cfg = IMAGERY[src];
+  let k = cfg.extraZoom;
+  while (R.N * TILE_PX * 2 ** k > TEX && k > 0) k--;
+  const zi = Z + k, M = R.N * 2 ** k, T = M * TILE_PX;
+  const c = new OffscreenCanvas(T, T), ctx = c.getContext('2d');
+  ctx.fillStyle = '#556655'; ctx.fillRect(0, 0, T, T);
+  let done = 0;
+  await Promise.all([...Array(M * M)].map((_, n) => {
+    const i = n % M, j = (n / M) | 0;
+    return loadImg(cfg.url(zi, R.tx0 * 2 ** k + i, R.ty0 * 2 ** k + j)).then(img => {
+      if (img) ctx.drawImage(img, i * TILE_PX, j * TILE_PX);
+      status(`Đang tải ảnh vệ tinh… ${++done}/${M * M} tile (zoom ${zi})`);
+    });
+  }));
+  return (R.imagery[src] = { canvas: c, zi });
+}
+
+async function updateTexture() {
+  if (!R?.canvas) return;
+  const mode = $('mode').value, ctx = R.canvas.getContext('2d'), T = TEX;
+  const mpp = R.W / T;                      // mét / pixel texture
+  const P = (pts) => { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p.u * T, p.v * T) : ctx.moveTo(p.u * T, p.v * T)); };
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.setLineDash([]); ctx.globalAlpha = 1;
+
+  if (mode === 'map') {
+    ctx.fillStyle = C_BASE; ctx.fillRect(0, 0, T, T);
+  } else {
+    const im = await ensureImagery($('imagery').value);
+    ctx.imageSmoothingEnabled = true; ctx.drawImage(im.canvas, 0, 0, T, T);
+  }
+  const o = R.osm;
+  if (o && mode === 'map') {
+    for (const a of o.areas) {
+      ctx.beginPath();
+      for (const ring of a.rings) ring.forEach((p, i) => i ? ctx.lineTo(p.u * T, p.v * T) : ctx.moveTo(p.u * T, p.v * T));
+      ctx.fillStyle = a.s[0]; ctx.fill('evenodd');
+    }
+    ctx.strokeStyle = C_WATER;
+    for (const w of o.waterways) { P(w.pts); ctx.lineWidth = Math.max(w.w / mpp, 1); ctx.stroke(); }
+    ctx.fillStyle = C_BLD2D;
+    for (const b of o.buildings) { P(b.pts); ctx.fill(); }
+  }
+  if (o && mode !== 'sat') {
+    const alpha = mode === 'map' ? 1 : 0.9;
+    // đường: theo từng nhóm cấp đường, vẽ viền trước rồi lõi sau → nút giao liền mạch
+    for (let i = 0; i < o.roads.length;) {
+      let j = i; while (j < o.roads.length && o.roads[j].key === o.roads[i].key) j++;
+      for (const pass of [0, 1]) for (let k = i; k < j; k++) {
+        const r = o.roads[k], [w, fill, casing, , dash] = r.s;
+        if (pass === 0 && !casing) continue;
+        const wp = Math.max(w / mpp, dash ? 1 : 1.6);
+        ctx.globalAlpha = r.tunnel ? 0.35 : alpha;
+        ctx.setLineDash(dash ? [wp * 2.5, wp * 1.5] : []);
+        P(r.pts);
+        ctx.strokeStyle = pass ? fill : casing;
+        ctx.lineWidth = pass ? wp : wp + Math.max(2, wp * 0.25);
+        ctx.stroke();
+      }
+      i = j;
+    }
+    ctx.setLineDash([]);
+    for (const r of o.rails) {
+      ctx.globalAlpha = r.tunnel ? 0.3 : 1;
+      P(r.pts); ctx.strokeStyle = '#8a8a8a'; ctx.lineWidth = Math.max(4 / mpp, 2); ctx.stroke();
+      ctx.setLineDash([6, 6]); ctx.strokeStyle = '#ffffff'; ctx.lineWidth = Math.max(2 / mpp, 1); ctx.stroke(); ctx.setLineDash([]);
+    }
+    ctx.globalAlpha = 1;
+  }
+  // vòng tròn bán kính quanh điểm tâm
+  if (R.center) {
+    const rp = R.radius / mpp;
+    ctx.beginPath(); ctx.arc(R.center.u * T, R.center.v * T, rp, 0, Math.PI * 2);
+    ctx.setLineDash([rp * 0.04, rp * 0.025]);
+    ctx.strokeStyle = 'rgba(229,57,53,0.9)'; ctx.lineWidth = Math.max(3, 8 / mpp); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  R.tex.needsUpdate = true;
+  $('legend').style.display = mode === 'map' ? 'block' : 'none';
+}
+
+// =============================================================== buildings
+function convexHull(p) {
+  p = p.slice().sort((a, b) => a.x - b.x || a.z - b.z);
+  const cr = (o, a, b) => (a.x - o.x) * (b.z - o.z) - (a.z - o.z) * (b.x - o.x);
+  const lo = [], up = [];
+  for (const q of p) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (let i = p.length - 1; i >= 0; i--) { const q = p[i]; while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  lo.pop(); up.pop(); return lo.concat(up);
+}
+// hình chữ nhật xoay có diện tích nhỏ nhất bao footprint (rotating calipers)
+function minRect(pts) {
+  const h = convexHull(pts);
+  if (h.length < 3) return null;
+  let best = null;
+  for (let i = 0; i < h.length; i++) {
+    const a = h[i], b = h[(i + 1) % h.length], ang = Math.atan2(b.z - a.z, b.x - a.x), c = Math.cos(ang), s = Math.sin(ang);
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (const p of h) { const rx = p.x * c + p.z * s, rz = -p.x * s + p.z * c; x0 = Math.min(x0, rx); x1 = Math.max(x1, rx); z0 = Math.min(z0, rz); z1 = Math.max(z1, rz); }
+    const area = (x1 - x0) * (z1 - z0);
+    if (!best || area < best.area) best = { area, c, s, x0, x1, z0, z1 };
+  }
+  const { c, s, x0, x1, z0, z1 } = best;
+  return [[x0, z0], [x1, z0], [x1, z1], [x0, z1]].map(([rx, rz]) => ({ x: rx * c - rz * s, z: rx * s + rz * c }));
+}
+
+// Ước lượng chiều cao cho nhà không có dữ liệu, dựa trên hình dạng footprint + mật độ xung quanh.
+// Vẫn là ƯỚC LƯỢNG – chỉ thay được bằng dữ liệu đo thật (Open Buildings 2.5D, DSM vệ tinh…)
+function estimateHeights() {
+  const { W } = R, list = R.osm.buildings;
+  for (const b of list) {
+    b.poly = b.pts.map(p => ({ x: (p.u - 0.5) * W, z: (p.v - 0.5) * W }));
+    let a = 0, cx = 0, cz = 0;
+    for (let i = 0; i < b.poly.length; i++) { const p = b.poly[i], q = b.poly[(i + 1) % b.poly.length]; a += p.x * q.z - q.x * p.z; cx += p.x; cz += p.z; }
+    b.area = Math.abs(a / 2); b.cx = cx / b.poly.length; b.cz = cz / b.poly.length;
+    b.seed = hash((Math.round(b.cx * 10) * 73856093) ^ (Math.round(b.cz * 10) * 19349663));
+  }
+  // mật độ: số nhà trong bán kính 100 m (lưới băm 100 m)
+  const G = 100, grid = new Map(), key = (i, j) => i * 100003 + j;
+  for (const b of list) { const k = key(Math.floor(b.cx / G), Math.floor(b.cz / G)); (grid.get(k) || grid.set(k, []).get(k)).push(b); }
+  for (const b of list) {
+    const gi = Math.floor(b.cx / G), gj = Math.floor(b.cz / G); let n = 0;
+    for (let i = gi - 1; i <= gi + 1; i++) for (let j = gj - 1; j <= gj + 1; j++)
+      for (const o of grid.get(key(i, j)) || []) if ((o.cx - b.cx) ** 2 + (o.cz - b.cz) ** 2 < G * G) n++;
+    b.dens = n;
+  }
+  for (const b of list) {
+    if (b.h > 5) { b.height = b.h; b.src = 'osm'; continue; }       // có height/levels thật trên OSM
+    const A = b.area, urban = b.dens >= 35, j = b.seed;
+    let floors;
+    if (A < 30) floors = 1;                                           // lán, nhà phụ
+    else if (A > 1500) { b.height = 8 + j * 5; b.src = 'est'; continue; } // nhà xưởng / kho: 1 tầng cao
+    else if (A > 400) floors = 2 + Math.floor(j * 3);                 // trường, văn phòng, ký túc: 2–4
+    else if (urban) floors = A < 120 ? 3 + Math.floor(j * 3) : 3 + Math.floor(j * 2); // nhà ống phố: 3–5
+    else floors = 1 + Math.floor(j * 2);                              // nông thôn / ngoại ô: 1–2
+    b.height = 0.6 + floors * 3.5; b.src = 'est';
+  }
+  R.osm.estimated = true;
+}
+
+function buildBuildingMesh() {
+  clearGroup(buildingGroup);
+  if (R) R.buildingCount = 0;
+  $('srcLegend').style.display = $('bsrc').checked ? 'block' : 'none';
+  if (!R?.osm?.buildings.length || !$('bshow').checked) return;
+  if (!R.osm.estimated) estimateHeights();
+  const ex = exag(), asBox = $('bbox').checked, bySrc = $('bsrc').checked;
+  const pos = [], col = [], cw = new THREE.Color(), cr = new THREE.Color();
+  let count = 0, real = 0;
+  for (const b of R.osm.buildings) {
+    let base = Infinity;
+    for (const p of b.pts) base = Math.min(base, sampleH(p.u, p.v));
+    base = base * ex;
+    const h = b.height;
+    const bot = base + (b.minH || 0) - (b.minH ? 0 : 0.5), top = base + h;
+    if (top - bot < 0.5) continue;
+    let poly = b.poly;
+    if (asBox) { poly = minRect(poly); if (!poly) continue; }
+    const r = b.seed;
+    if (b.src === 'osm') real++;
+    if (bySrc) cw.set(b.src === 'osm' ? 0x4caf50 : 0xff9800);
+    else if (h > 30) cw.setHSL(0.6, 0.18, 0.78 + r * 0.08);     // cao tầng: xanh xám
+    else if (h > 14) cw.setHSL(0.1, 0.08, 0.82 + r * 0.08);     // trung tầng: xám ấm
+    else cw.setHSL(0.08 + r * 0.04, 0.45, 0.8 + r * 0.08);      // nhà thấp: be/cam nhạt
+    cr.copy(cw).offsetHSL(0, -0.03, 0.06);
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i], c = poly[(i + 1) % poly.length];
+      pos.push(a.x, bot, a.z, c.x, bot, c.z, c.x, top, c.z, a.x, bot, a.z, c.x, top, c.z, a.x, top, a.z);
+      for (let k = 0; k < 6; k++) col.push(cw.r, cw.g, cw.b);
+    }
+    const tris = THREE.ShapeUtils.triangulateShape(poly.map(p => new THREE.Vector2(p.x, p.z)), []);
+    for (const t of tris) for (const i of t) { pos.push(poly[i].x, top, poly[i].z); col.push(cr.r, cr.g, cr.b); }
+    count++;
+  }
+  // gộp toàn bộ nhà → 1 geometry, 1 draw call
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.computeVertexNormals();
+  g.computeBoundingSphere();
+  buildingGroup.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })));
+  R.buildingCount = count; R.realCount = real;
+}
+
+// =============================================================== controls
+const exag = () => parseFloat($('exag').value);
+function applyExag() { terrainGroup.scale.y = exag(); $('exv').textContent = exag().toFixed(1); }
+function applyMaterials() {
+  if (!R?.lods) return;
+  const wire = $('wire').checked, lodc = $('lodcolor').checked;
+  R.materials.tex.wireframe = wire; R.materials.lod.forEach(m => m.wireframe = wire);
+  for (const lod of R.lods) for (const { object } of lod.levels) object.material = lodc ? R.materials.lod[object.userData.level] : R.materials.tex;
+}
+async function onTextureChange() { if (!R) return; $('load').disabled = true; await updateTexture(); status(''); $('load').disabled = false; }
+$('exag').addEventListener('input', applyExag);
+$('exag').addEventListener('change', buildBuildingMesh);
+$('bshow').addEventListener('change', buildBuildingMesh);
+$('bbox').addEventListener('change', buildBuildingMesh);
+$('bsrc').addEventListener('change', buildBuildingMesh);
+$('wire').addEventListener('change', applyMaterials);
+$('lodcolor').addEventListener('change', applyMaterials);
+$('mode').addEventListener('change', onTextureChange);
+$('imagery').addEventListener('change', () => $('mode').value !== 'map' && onTextureChange());
+$('load').addEventListener('click', buildRegion);
+
+// =============================================================== loop + stats
+let frames = 0, last = performance.now();
+function loop() {
+  requestAnimationFrame(loop);
+  controls.update();
+  renderer.render(scene, camera);
+  frames++;
+  const now = performance.now();
+  if (now - last > 500) {
+    const fps = frames * 1000 / (now - last); frames = 0; last = now;
+    const info = renderer.info.render, lv = [0, 0, 0, 0];
+    if (R?.lods) for (const l of R.lods) lv[l.getCurrentLevel()]++;
+    $('stats').innerHTML = R ? `
+      FPS: <b>${fps.toFixed(0)}</b><br>
+      Draw calls: <b>${info.calls}</b><br>
+      Tam giác: <b>${(info.triangles / 1000).toFixed(0)}k</b><br>
+      Chunk LOD0/1/2/3: <b>${lv.join('/')}</b><br>
+      Vùng: <b>${(R.W / 1000).toFixed(1)} × ${(R.W / 1000).toFixed(1)} km</b><br>
+      Độ cao: <b>${R.hMin?.toFixed(0)}–${R.hMax?.toFixed(0)} m</b><br>
+      Nhà: <b>${R.buildingCount ?? '—'}</b> · Đường: <b>${R.osm?.roads.length ?? '—'}</b><br>
+      Cao độ thật: <b>${R.realCount ?? 0}</b> nhà · còn lại ước lượng` : `FPS: <b>${fps.toFixed(0)}</b>`;
+  }
+}
+loop();
+// cho phép mở trực tiếp: map3d_demo.html?lat=21.009&lon=105.531&r=5&mode=map
+const qs = new URLSearchParams(location.search);
+if (qs.has('lat') && qs.has('lon')) { $('preset').value = 'custom'; $('lat').value = qs.get('lat'); $('lon').value = qs.get('lon'); }
+if (qs.has('r')) $('radius').value = qs.get('r');
+if (qs.has('mode')) $('mode').value = qs.get('mode');
+buildRegion();
+</script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+<RCC>
+    <qresource prefix="/">
+        <file>shaders/common.glsl</file>
+        <file>shaders/terrain.vert</file>
+        <file>shaders/terrain.frag</file>
+        <file>shaders/building.vert</file>
+        <file>shaders/building.frag</file>
+        <file>shaders/road.vert</file>
+        <file>shaders/road.frag</file>
+        <file>shaders/tree.vert</file>
+        <file>shaders/tree.frag</file>
+        <file>shaders/depth.frag</file>
+        <file>shaders/sky.vert</file>
+        <file>shaders/sky.frag</file>
+    </qresource>
+</RCC>
