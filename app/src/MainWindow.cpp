@@ -142,6 +142,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     check(tr("Cây xanh 3D"), S.trees, [&S](bool v) { S.trees = v; });
     check(tr("Cửa sổ trên tường"), S.windows, [&S](bool v) { S.windows = v; });
     check(tr("Đường 3D"), S.roads, [&S](bool v) { S.roads = v; });
+    check(tr("Tên đường"), S.labels, [&S](bool v) { S.labels = v; });
     check(tr("Wireframe (xem lưới, LOD)"), S.wireframe, [&S](bool v) { S.wireframe = v; });
     addSlider(fv, tr("Phóng đại độ cao"), 10, 30, 10, [&S](int v) { S.exag = v / 10.f; });
     addSlider(fv, tr("Hướng nắng"), 0, 359, int(S.sunAzimuth), [&S](int v) { S.sunAzimuth = float(v); });
@@ -203,6 +204,17 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
                 onDataLoaded(dem, osm, imagery, warning);
             });
     connect(&m_watcher, &QFutureWatcher<std::shared_ptr<SceneData>>::finished, this, &MainWindow::onSceneBuilt);
+
+    // đổi kiểu mặt đất sau khi đã dựng: dựng lại ngay từ dữ liệu đang có, không tải lại
+    connect(m_ground, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
+        if (!m_haveData || !m_build->isEnabled()) return;   // chưa có vùng, hoặc đang tải/dựng
+        if (idx == 1 && m_lastImagery.isNull()) {
+            m_status->setText(tr("Vùng hiện tại chưa có ảnh vệ tinh. Bấm “Dựng mô hình” để tải ảnh (cần mạng)."));
+            return;
+        }
+        m_build->setEnabled(false);
+        onDataLoaded(m_lastDem, m_lastOsm, idx == 1 ? m_lastImagery : QImage(), QString());
+    });
 }
 
 QSlider *MainWindow::addSlider(QFormLayout *form, const QString &label, int min, int max, int value, std::function<void(int)> apply)
@@ -336,13 +348,17 @@ void MainWindow::loadPackage(const QString &path)
 
     QString note = tr("Dữ liệu offline: %1 (lưu lúc %2)").arg(pkg.name, pkg.created.toString("dd/MM/yyyy HH:mm"));
     if (pkg.osmJson.isEmpty()) note += tr("\nGói không có dữ liệu OSM → chỉ có địa hình.");
-    const bool wantImagery = m_ground->currentIndex() == 1;
-    if (wantImagery && imagery.isNull()) note += tr("\nGói này không có ảnh vệ tinh → dùng bản đồ OSM.");
+    // gói có ảnh vệ tinh thì hiển thị ảnh vệ tinh (đổi lại sang bản đồ bằng ô "Mặt đất", không cần mạng)
+    const bool useImagery = !imagery.isNull();
+    if (!useImagery && m_ground->currentIndex() == 1) note += tr("\nGói này không có ảnh vệ tinh → dùng bản đồ OSM.");
 
     // hiển thị lại thông số của vùng trong gói
     m_preset->blockSignals(true);
     m_preset->setCurrentIndex(m_preset->count() - 1);
     m_preset->blockSignals(false);
+    m_ground->blockSignals(true);
+    m_ground->setCurrentIndex(useImagery ? 1 : 0);
+    m_ground->blockSignals(false);
     m_lat->setValue(pkg.lat);
     m_lon->setValue(pkg.lon);
     m_radius->setValue(pkg.radius / 1000.0);
@@ -354,5 +370,5 @@ void MainWindow::loadPackage(const QString &path)
     m_haveData = true;
     m_export->setEnabled(true);
     m_build->setEnabled(false);
-    onDataLoaded(dem, pkg.osmJson, wantImagery ? imagery : QImage(), note);
+    onDataLoaded(dem, pkg.osmJson, imagery, note);
 }

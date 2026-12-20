@@ -66,6 +66,7 @@ MapView::~MapView()
     if (m_shadowFbo) glDeleteFramebuffers(1, &m_shadowFbo);
     if (m_shadowTex) glDeleteTextures(1, &m_shadowTex);
     if (m_emptyVao) glDeleteVertexArrays(1, &m_emptyVao);
+    if (m_quadVbo) glDeleteBuffers(1, &m_quadVbo);
     doneCurrent();
 }
 
@@ -105,6 +106,7 @@ void MapView::initializeGL()
     ok &= buildProgram(m_pTree, "tree.vert", "tree.frag", true);
     ok &= buildProgram(m_pTreeD, "tree.vert", "depth.frag", false);
     ok &= buildProgram(m_pSky, "sky.vert", "sky.frag", false);
+    ok &= buildProgram(m_pLabel, "label.vert", "label.frag", false);
     if (!ok) {
         m_glInfo += tr(" – lỗi biên dịch shader (xem log)");
         emit glReady();
@@ -112,6 +114,11 @@ void MapView::initializeGL()
     }
 
     glGenVertexArrays(1, &m_emptyVao);
+    // ô vuông đơn vị cho chữ (instancing): 4 góc, vẽ bằng triangle strip
+    const float quad[8] = { -1, -1, 1, -1, -1, 1, 1, 1 };
+    glGenBuffers(1, &m_quadVbo);
+    glBindBuffer(GL_ARRAY_BUFFER, m_quadVbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(quad), quad, GL_STATIC_DRAW);
 
     // shadow map
     m_shadowSize = std::min(4096, m_maxTex);
@@ -165,7 +172,7 @@ void MapView::deleteMesh(Mesh &m)
 void MapView::releaseScene()
 {
     for (GChunk &c : m_chunks) for (Mesh &m : c.lod) deleteMesh(m);
-    for (GCell &c : m_cells) { deleteMesh(c.b); deleteMesh(c.r); }
+    for (GCell &c : m_cells) { deleteMesh(c.b); deleteMesh(c.r); deleteMesh(c.l); }
     m_chunks.clear();
     m_cells.clear();
     for (int t = 0; t < 2; ++t) {
@@ -175,7 +182,8 @@ void MapView::releaseScene()
         m_treeRange[t].clear();
     }
     if (m_groundTex) glDeleteTextures(1, &m_groundTex);
-    m_groundTex = 0;
+    if (m_labelTex) glDeleteTextures(1, &m_labelTex);
+    m_groundTex = m_labelTex = 0;
 }
 
 void MapView::uploadScene()
@@ -194,6 +202,20 @@ void MapView::uploadScene()
         glBindTexture(GL_TEXTURE_2D, m_groundTex);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, sd.ground.width(), sd.ground.height(), 0, GL_RGBA, GL_UNSIGNED_BYTE, sd.ground.constBits());
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        if (m_maxAniso > 1.f) glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, std::min(8.f, m_maxAniso));
+    }
+
+    // ---- atlas chữ tên đường
+    if (!sd.labelAtlas.isNull()) {
+        glGenTextures(1, &m_labelTex);
+        glBindTexture(GL_TEXTURE_2D, m_labelTex);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, sd.labelAtlas.width(), sd.labelAtlas.height(), 0, GL_RGBA, GL_UNSIGNED_BYTE, sd.labelAtlas.constBits());
         glGenerateMipmap(GL_TEXTURE_2D);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -255,6 +277,21 @@ void MapView::uploadScene()
             attrib(1, 3, GL_FLOAT, GL_FALSE, sizeof(RoadVert), 16);
             m.count = GLsizei(c.rverts.size());
         }
+        if (!c.glyphs.empty()) {
+            Mesh &m = g.l;   // count = số ký tự (instance)
+            glGenVertexArrays(1, &m.vao);
+            glBindVertexArray(m.vao);
+            glBindBuffer(GL_ARRAY_BUFFER, m_quadVbo);
+            attrib(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), 0);
+            glGenBuffers(1, &m.vbo);
+            glBindBuffer(GL_ARRAY_BUFFER, m.vbo);
+            glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(c.glyphs.size() * sizeof(LabelGlyph)), c.glyphs.data(), GL_STATIC_DRAW);
+            for (GLuint k = 0; k < 5; ++k) {
+                attrib(1 + k, 4, GL_FLOAT, GL_FALSE, sizeof(LabelGlyph), k * 16);
+                glVertexAttribDivisor(1 + k, 1);
+            }
+            m.count = GLsizei(c.glyphs.size());
+        }
         m_cells.push_back(g);
     }
 
@@ -284,8 +321,13 @@ void MapView::uploadScene()
 
     // giải phóng bản sao CPU (giữ lại heightmap để camera bám địa hình)
     sd.ground = QImage();
+    sd.labelAtlas = QImage();
     for (TerrainChunk &tc : sd.chunks) for (int l = 0; l < 4; ++l) { std::vector<TerrainVert>().swap(tc.verts[l]); std::vector<uint32_t>().swap(tc.idx[l]); }
-    for (Cell &c : sd.cells) { std::vector<BuildingVert>().swap(c.bverts); std::vector<RoadVert>().swap(c.rverts); }
+    for (Cell &c : sd.cells) {
+        std::vector<BuildingVert>().swap(c.bverts);
+        std::vector<RoadVert>().swap(c.rverts);
+        std::vector<LabelGlyph>().swap(c.glyphs);
+    }
     for (int t = 0; t < 2; ++t) std::vector<TreeInst>().swap(sd.treeInst[t]);
 }
 
@@ -425,6 +467,41 @@ void MapView::drawTrees(QOpenGLShaderProgram &p, const Frustum &fr, const QVecto
     Q_UNUSED(p);
 }
 
+void MapView::drawLabels(const Frustum &fr, const QVector3D &e, const QMatrix4x4 &vp)
+{
+    if (!m_labelTex) return;
+    // chữ mờ dần theo khoảng cách; zoom xa thì tầm hiện chữ cũng xa hơn
+    const float fadeEnd = std::clamp(m_dist * 2.2f, 600.f, 2200.f), fadeStart = fadeEnd * 0.6f;
+    m_pLabel.bind();
+    m_pLabel.setUniformValue("uVP", vp);
+    m_pLabel.setUniformValue("uExag", m_set.exag);
+    m_pLabel.setUniformValue("uCamPos", e);
+    m_pLabel.setUniformValue("uAtlas", 0);
+    m_pLabel.setUniformValue("uFadeStart", fadeStart);
+    m_pLabel.setUniformValue("uFadeEnd", fadeEnd);
+    m_pLabel.setUniformValue("uCamRight", QVector2D(std::cos(m_yaw), -std::sin(m_yaw)));
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, m_labelTex);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);   // atlas premultiplied
+    glDepthMask(GL_FALSE);
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(-2.f, -8.f);
+    for (const GCell &c : m_cells) {
+        if (!c.l.count) continue;
+        const float dx = std::max({ c.minX - e.x(), 0.f, e.x() - c.maxX }), dz = std::max({ c.minZ - e.z(), 0.f, e.z() - c.maxZ });
+        if (std::hypot(dx, dz) > fadeEnd) continue;
+        if (!fr.box(QVector3D(c.minX, c.minH * m_set.exag - 10.f, c.minZ), QVector3D(c.maxX, c.maxH * m_set.exag + 60.f, c.maxZ))) continue;
+        glBindVertexArray(c.l.vao);
+        glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, c.l.count);
+        ++m_drawCalls;
+        m_tris += qint64(c.l.count) * 2;
+    }
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+}
+
 void MapView::paintGL()
 {
     const qreal dpr = devicePixelRatioF();
@@ -543,6 +620,7 @@ void MapView::paintGL()
             setFrameUniforms(m_pTree, vp, L);
             drawTrees(m_pTree, fr, e, kTreeDist);
         }
+        if (m_set.labels) drawLabels(fr, e, vp);   // vẽ sau cùng: có trong suốt, bị nhà/cây che đúng
         glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
     }
     glBindVertexArray(0);

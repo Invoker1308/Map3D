@@ -12,5 +12,7 @@
         <file>shaders/depth.frag</file>
         <file>shaders/sky.vert</file>
         <file>shaders/sky.frag</file>
+        <file>shaders/label.vert</file>
+        <file>shaders/label.frag</file>
     </qresource>
 </RCC>

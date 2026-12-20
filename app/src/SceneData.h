@@ -19,6 +19,15 @@ struct BuildingVert {                                                  // 32 B
 struct RoadVert { float x, z, h, yOff, along, across, style; };       // 28 B
 struct TreeVert { float x, y, z, nx, ny, nz, r, g, b; };              // 36 B
 struct TreeInst { float x, z, h, scale, tint; };                       // 20 B
+// Một ký tự tên đường (vẽ bằng instancing). Lưu sẵn 2 cách đặt: A = chiều đọc xuôi, B = chiều ngược;
+// shader chọn A/B theo hướng camera để chữ luôn đọc được từ trái sang phải.
+struct LabelGlyph {                                                    // 80 B
+    float xA, zA, hA, yOff;     // tâm ký tự (cách A), độ cao địa hình, độ nâng
+    float tAx, tAz, xB, zB;     // hướng đọc (A), tâm ký tự (cách B)
+    float hB, tBx, tBz, hw;     // độ cao (B), hướng đọc (B), nửa bề rộng (m)
+    float hh, dirX, dirZ, pad;  // nửa chiều cao (m), hướng đọc tổng thể của cả tên (cách A)
+    float u0, v0, u1, v1;       // ô ký tự trong atlas
+};
 
 struct TerrainChunk {
     std::vector<TerrainVert> verts[4];
@@ -30,6 +39,7 @@ struct TerrainChunk {
 struct Cell {
     std::vector<BuildingVert> bverts;
     std::vector<RoadVert> rverts;
+    std::vector<LabelGlyph> glyphs;
     float minX = 0, maxX = 0, minZ = 0, maxZ = 0;
     float minH = 0, maxH = 0;     // độ cao địa hình trong ô
     float maxBase = 0, maxRel = 0;
@@ -78,6 +88,8 @@ struct SceneData {
     std::vector<TreeInst> treeInst[2];   // sắp xếp theo ô
     std::vector<std::pair<int, int>> treeRange[2];   // (first, count) theo ô
 
-    int nBuildings = 0, nRealHeight = 0, nRoads = 0, nTrees = 0;
+    QImage labelAtlas;                   // atlas ký tự cho tên đường (RGBA premultiplied)
+
+    int nBuildings = 0, nRealHeight = 0, nRoads = 0, nTrees = 0, nLabels = 0;
     QString warning;
 };

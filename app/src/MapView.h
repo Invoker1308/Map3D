@@ -7,6 +7,7 @@
 #include <QOpenGLWidget>
 #include <QPoint>
 #include <QVector3D>
+#include <QVector2D>
 #include <QVector4D>
 #include <memory>
 #include <vector>
@@ -21,7 +22,7 @@ class MapView : public QOpenGLWidget, protected QOpenGLFunctions_3_3_Core {
 public:
     struct Settings {
         float exag = 1.0f;
-        bool shadows = true, trees = true, windows = true, roads = true, wireframe = false;
+        bool shadows = true, trees = true, windows = true, roads = true, labels = true, wireframe = false;
         float sunAzimuth = 135.f, sunElevation = 42.f;   // độ
     };
 
@@ -50,7 +51,7 @@ protected:
 private:
     struct Mesh { GLuint vao = 0, vbo = 0, ibo = 0; GLsizei count = 0; };
     struct GChunk { Mesh lod[4]; float minX, maxX, minZ, maxZ, minH, maxH; };
-    struct GCell { Mesh b, r; float minX, maxX, minZ, maxZ, minH, maxH, maxRel; };
+    struct GCell { Mesh b, r, l; float minX, maxX, minZ, maxZ, minH, maxH, maxRel; };
     struct Frustum {
         QVector4D p[6];
         static Frustum from(const QMatrix4x4 &m);
@@ -71,6 +72,7 @@ private:
     void drawBuildings(QOpenGLShaderProgram &p, const Frustum &fr);
     void drawRoads(QOpenGLShaderProgram &p, const Frustum &fr, const QVector3D &eye);
     void drawTrees(QOpenGLShaderProgram &p, const Frustum &fr, const QVector3D &eye, float maxDist);
+    void drawLabels(const Frustum &fr, const QVector3D &eye, const QMatrix4x4 &vp);
 
     // ---- dữ liệu cảnh
     std::shared_ptr<SceneData> m_scene;
@@ -81,11 +83,11 @@ private:
     GLuint m_treeInst[2] = { 0, 0 };
     std::vector<std::pair<int, int>> m_treeRange[2];
     float m_chunkSize = 400.f;
-    GLuint m_groundTex = 0;
+    GLuint m_groundTex = 0, m_labelTex = 0;
 
     // ---- tài nguyên GL cố định
-    QOpenGLShaderProgram m_pTerrain, m_pTerrainD, m_pBuilding, m_pBuildingD, m_pRoad, m_pTree, m_pTreeD, m_pSky;
-    GLuint m_shadowFbo = 0, m_shadowTex = 0, m_emptyVao = 0;
+    QOpenGLShaderProgram m_pTerrain, m_pTerrainD, m_pBuilding, m_pBuildingD, m_pRoad, m_pTree, m_pTreeD, m_pSky, m_pLabel;
+    GLuint m_shadowFbo = 0, m_shadowTex = 0, m_emptyVao = 0, m_quadVbo = 0;
     int m_shadowSize = 4096;
     int m_maxTex = 4096;
     float m_maxAniso = 1.f;

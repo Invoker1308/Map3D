@@ -2,6 +2,9 @@
 #include "OsmParser.h"
 #include "Triangulate.h"
 #include <QColor>
+#include <QFont>
+#include <QFontMetricsF>
+#include <QHash>
 #include <QPainter>
 #include <QPainterPath>
 #include <QSet>
@@ -180,6 +183,7 @@ private:
     void buildBuildings();
     void buildRoads();
     void buildTrees();
+    void buildLabels();
 
     // ---- nhà
     struct Bld {
@@ -232,6 +236,7 @@ void Builder::run()
         buildBuildings();
         buildRoads();
         buildTrees();
+        buildLabels();
     }
     paintGround();
 }
@@ -928,6 +933,147 @@ void Builder::buildTrees()
         sd.treeInst[t] = std::move(v);
     }
     sd.nTrees = int(sd.treeInst[0].size() + sd.treeInst[1].size());
+}
+
+// ---------------------------------------------------------------------  tên đường (chữ nằm trên mặt đường)
+void Builder::buildLabels()
+{
+    auto isYes = [](const Tags &t, const char *k) { const QString v = t.value(k); return !v.isEmpty() && v != "no"; };
+    struct Cand { QString name; const Ring *line; float width; };
+    std::vector<Cand> cands;
+    for (const Feature &f : osm.roads) {
+        const QString name = f.tags.value("name").trimmed();
+        if (name.isEmpty() || f.rings.empty()) continue;
+        RoadDef d;
+        if (!roadDef(f.tags, d)) continue;
+        if (d.style == RS_FOOTWAY || d.style == RS_STEPS || d.style == RS_CYCLEWAY || d.style == RS_TRACK) continue;
+        if (isYes(f.tags, "tunnel") || isYes(f.tags, "bridge")) continue;
+        cands.push_back({ name.normalized(QString::NormalizationForm_C), &f.rings[0], d.width });
+    }
+    if (cands.empty()) return;
+    // đường lớn được ưu tiên đặt tên trước
+    std::stable_sort(cands.begin(), cands.end(), [](const Cand &a, const Cand &b) { return a.width > b.width; });
+
+    // ---- atlas ký tự: chữ tối, viền trắng (đọc được trên cả bản đồ lẫn ảnh vệ tinh)
+    QFont font("Segoe UI");
+    font.setPixelSize(44);
+    font.setWeight(QFont::DemiBold);
+    const QFontMetricsF fm(font);
+    const int pad = 7, topPad = 12;
+    const double lineH = fm.ascent() + fm.descent();
+    const int cellH = int(std::ceil(lineH + pad + topPad));
+    struct Glyph { float u0, v0, u1, v1; double adv; };
+    QHash<QChar, Glyph> glyphs;
+    QVector<QChar> chars;
+    for (const Cand &c : cands)
+        for (const QChar ch : c.name)
+            if (!glyphs.contains(ch)) { glyphs.insert(ch, Glyph{}); chars.push_back(ch); }
+    const int AW = 2048;
+    int x = 0, y = 0;
+    QHash<QChar, QPoint> pos;
+    for (const QChar ch : chars) {
+        const int cw = int(std::ceil(fm.horizontalAdvance(ch))) + 2 * pad;
+        if (x + cw > AW) { x = 0; y += cellH; }
+        pos.insert(ch, QPoint(x, y));
+        x += cw;
+    }
+    int AH = 64;
+    while (AH < y + cellH) AH *= 2;
+    QImage atlas(AW, AH, QImage::Format_RGBA8888_Premultiplied);
+    atlas.fill(Qt::transparent);
+    {
+        QPainter p(&atlas);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setRenderHint(QPainter::TextAntialiasing, true);
+        for (const QChar ch : chars) {
+            const QPoint o = pos.value(ch);
+            const double adv = fm.horizontalAdvance(ch);
+            QPainterPath path;
+            path.addText(o.x() + pad, o.y() + topPad + fm.ascent(), font, QString(ch));
+            p.strokePath(path, QPen(QColor(255, 255, 255, 235), 8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.fillPath(path, QColor(0x2a, 0x2c, 0x33));
+            const int cw = int(std::ceil(adv)) + 2 * pad;
+            glyphs[ch] = Glyph{ float(o.x()) / AW, float(o.y()) / AH, float(o.x() + cw) / AW, float(o.y() + cellH) / AH, adv };
+        }
+    }
+    sd.labelAtlas = atlas;
+
+    // ---- đặt chữ dọc theo đường
+    QHash<QString, std::vector<QPointF>> placed;   // tránh lặp cùng tên quá gần nhau
+    const size_t MAX_LABELS = 4000;
+    for (const Cand &c : cands) {
+        if (size_t(sd.nLabels) >= MAX_LABELS) break;
+        const Ring &L = *c.line;
+        if (L.size() < 2) continue;
+        std::vector<double> cum(L.size(), 0.0);
+        for (size_t i = 1; i < L.size(); ++i) cum[i] = cum[i - 1] + std::hypot(L[i].x() - L[i - 1].x(), L[i].y() - L[i - 1].y());
+        const double total = cum.back();
+        auto at = [&](double s, QPointF &p, QPointF &t) {
+            s = std::clamp(s, 0.0, total);
+            size_t i = size_t(std::upper_bound(cum.begin(), cum.end(), s) - cum.begin());
+            i = std::clamp<size_t>(i, 1, L.size() - 1);
+            const double seg = std::max(cum[i] - cum[i - 1], 1e-9);
+            p = L[i - 1] + (L[i] - L[i - 1]) * ((s - cum[i - 1]) / seg);
+            t = norm2(L[i] - L[i - 1]);
+        };
+        const double textH = std::clamp(c.width * 0.55, 3.5, 8.0);   // chiều cao chữ (m)
+        const double mpp = textH / lineH;                             // mét / pixel atlas
+        double textLen = 0;
+        for (const QChar ch : c.name) textLen += glyphs.value(ch).adv * mpp;
+        if (total < textLen + 6) continue;
+
+        std::vector<double> centers;
+        if (total < 450) centers.push_back(total / 2);
+        else for (double s = 175; s + textLen / 2 < total - 3; s += 350) centers.push_back(s);
+
+        for (double sc : centers) {
+            const double s0 = sc - textLen / 2;
+            if (s0 < 2 || s0 + textLen > total - 2) continue;
+            QPointF mid, tm;
+            at(sc, mid, tm);
+            auto &list = placed[c.name];
+            bool tooClose = false;
+            for (const QPointF &q : list) if (std::hypot(q.x() - mid.x(), q.y() - mid.y()) < 200) { tooClose = true; break; }
+            if (tooClose) continue;
+            list.push_back(mid);
+
+            // chiều đọc: ưu tiên từ Tây sang Đông, đường Bắc–Nam thì đọc từ dưới lên
+            QPointF pa, pb, tt;
+            at(s0, pa, tt);
+            at(s0 + textLen, pb, tt);
+            const double dx = pb.x() - pa.x(), dz = pb.y() - pa.y();
+            const bool rev = dx < -0.2 * textLen || (std::abs(dx) <= 0.2 * textLen && dz > 0);
+            // hướng đọc tổng thể của cách A (shader so với hướng phải của camera để chọn A/B)
+            const QPointF dirA = norm2(rev ? pa - pb : pb - pa);
+
+            auto &out = sd.cells[size_t(cellGrid.cell(mid.x(), mid.y()))].glyphs;
+            // vị trí + hướng của ký tự tại khoảng `a` tính từ đầu chữ, theo chiều đọc r
+            auto place = [&](double a, bool r, QPointF &p, QPointF &t) {
+                at(r ? s0 + textLen - a : s0 + a, p, t);
+                if (r) t = -t;
+            };
+            double cursor = 0;
+            for (const QChar ch : c.name) {
+                const Glyph g = glyphs.value(ch);
+                const double advM = g.adv * mpp;
+                const double a = cursor + advM / 2;
+                cursor += advM;
+                if (ch.isSpace()) continue;
+                QPointF pA, tA, pB, tB;
+                place(a, rev, pA, tA);     // cách A: đọc theo hướng Tây→Đông
+                place(a, !rev, pB, tB);    // cách B: đọc ngược lại (chữ xoay 180°)
+                LabelGlyph G;
+                G.xA = float(pA.x()); G.zA = float(pA.y()); G.hA = T.at(pA.x(), pA.y()); G.yOff = 0.55f;
+                G.tAx = float(tA.x()); G.tAz = float(tA.y()); G.xB = float(pB.x()); G.zB = float(pB.y());
+                G.hB = T.at(pB.x(), pB.y()); G.tBx = float(tB.x()); G.tBz = float(tB.y());
+                G.hw = float((advM + 2 * pad * mpp) / 2);
+                G.hh = float(cellH * mpp / 2); G.dirX = float(dirA.x()); G.dirZ = float(dirA.y()); G.pad = 0;
+                G.u0 = g.u0; G.v0 = g.v0; G.u1 = g.u1; G.v1 = g.v1;
+                out.push_back(G);
+            }
+            sd.nLabels++;
+        }
+    }
 }
 
 } // namespace
